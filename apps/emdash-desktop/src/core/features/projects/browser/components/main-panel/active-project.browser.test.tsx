@@ -36,6 +36,10 @@ vi.mock('@core/features/projects/browser/components/settings-view/settings-panel
   SettingsPanel: () => <div>Settings panel</div>,
 }));
 
+vi.mock('@core/features/task-graphs/contributions/browser/task-graph-panel', () => ({
+  TaskGraphPanel: () => <div>Graph panel</div>,
+}));
+
 vi.mock('@core/features/projects/browser/components/task-view/task-list', () => ({
   TaskList: () => <div>Tasks panel</div>,
 }));

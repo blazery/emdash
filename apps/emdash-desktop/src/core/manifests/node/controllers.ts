@@ -32,6 +32,7 @@ import { createFilesWireController } from '@core/features/files/node/wire-contro
 import type { GitCredentialsService } from '@core/features/github/api/node/services/git-credentials-service';
 import { createGithubWireController } from '@core/features/github/node/wire-controller';
 import { createIntegrationsWireController } from '@core/features/integrations/node/wire-controller';
+import { getIssueContext } from '@core/features/issues/node/operations';
 import type { IssueProviderRegistry } from '@core/features/issues/node/registry';
 import { createIssuesWireController } from '@core/features/issues/node/wire-controller';
 import {
@@ -55,6 +56,8 @@ import type { SearchService } from '@core/features/search/node/search-service';
 import { createSearchWireController } from '@core/features/search/node/wire-controller';
 import { createSkillsWireController } from '@core/features/skills/node/wire-controller';
 import { createSourceControlWireController } from '@core/features/source-control/node/wire-controller';
+import { resolveProjectRepositoryUrl } from '@core/features/task-graphs/node/project-repository-url';
+import { createTaskGraphsWireController } from '@core/features/task-graphs/node/wire-controller';
 import type { TaskService } from '@core/features/tasks/api/node/task-service';
 import type { TaskSessionLaunchContextResolver } from '@core/features/tasks/api/node/task-session-launch-context';
 import type { TaskSessionManager } from '@core/features/tasks/api/node/task-session-manager';
@@ -110,6 +113,7 @@ import {
 import type { NotificationService } from '@core/services/notifications/node';
 import { createNotificationsWireController } from '@core/services/notifications/node/wire-controller';
 import type { PullRequestsRuntimeClient } from '@core/services/pull-requests/api';
+import { normalizeRepositoryUrl } from '@core/services/pull-requests/api/repository';
 import type { ReconcileSweepHandle } from '@core/services/reconcile-sweep/node/reconcile-sweep-service';
 import type { MementosRuntimeClient } from '@core/services/runtime-broker/api/clients';
 import type { AppSettingsService } from '@core/services/settings/node';
@@ -466,6 +470,62 @@ export const desktopNodeControllers = {
         scope
       );
     },
+  },
+  taskGraphs: {
+    create: ({
+      appSettings,
+      db,
+      issueProviders,
+      logger,
+      projects,
+      runtimeClients,
+      scope,
+      taskService,
+    }) =>
+      createTaskGraphsWireController({
+        db,
+        logger,
+        scope,
+        createTask: (params) => taskService.createTask(params),
+        provisionTask: async (taskId) => {
+          const result = await taskService.provisionWorkspace(taskId);
+          return result.success
+            ? { success: true }
+            : {
+                success: false,
+                message: 'message' in result.error ? result.error.message : result.error.type,
+              };
+        },
+        fetchIssue: async (projectId, issue) => {
+          const result = await getIssueContext(
+            { projects, providers: issueProviders },
+            issue.provider,
+            {
+              projectId,
+              identifier: issue.identifier,
+              ...(issue.accountId && { accountId: issue.accountId }),
+              ...(issue.url && { issueUrl: issue.url }),
+            }
+          );
+          return result.success ? result.data : null;
+        },
+        resolveRepositoryUrl: (projectId) => resolveProjectRepositoryUrl(projects, projectId),
+        getPullRequestsForBranch: async (repositoryUrl, branch) => {
+          const client = await runtimeClients.getPullRequestsRuntimeClient();
+          const result = await client.getPullRequestsForBranch({
+            repositoryUrl: normalizeRepositoryUrl(repositoryUrl) ?? repositoryUrl,
+            branch,
+          });
+          return result.success ? result.data.prs : [];
+        },
+        getBranchPrefix: async () => {
+          const project = await appSettings.get('project');
+          return {
+            branchPrefix: project.branchPrefix,
+            appendRandomSuffix: project.appendRandomBranchSuffix,
+          };
+        },
+      }),
   },
   updates: {
     create: ({ updateOperations }) => createUpdatesWireController(updateOperations),

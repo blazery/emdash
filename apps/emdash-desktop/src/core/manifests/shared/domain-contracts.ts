@@ -20,6 +20,7 @@ import { repositoryContract, repositoryDomain } from '@core/features/repository/
 import { searchContract, searchDomain } from '@core/features/search/api';
 import { skillsContract, skillsDomain } from '@core/features/skills/api';
 import { sourceControlContract, sourceControlDomain } from '@core/features/source-control/api';
+import { taskGraphsContract, taskGraphsDomain } from '@core/features/task-graphs/api/contract';
 import { tasksDomain, tasksWireContract } from '@core/features/tasks/api';
 import { terminalsContract, terminalsDomain } from '@core/features/terminals/api';
 import { updatesContract, updatesDomain } from '@core/features/updates/api';
@@ -89,6 +90,7 @@ export const desktopDomainContracts = {
   [sshDomain]: sshContract,
   [hostsDomain]: hostsContract,
   [tasksDomain]: tasksWireContract,
+  [taskGraphsDomain]: taskGraphsContract,
   [updatesDomain]: updatesContract,
   [waitlistDomain]: waitlistContract,
   [desktopHostDomain]: desktopHostContract,

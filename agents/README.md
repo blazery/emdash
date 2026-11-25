@@ -22,6 +22,8 @@ This directory is the system of record for agent-facing repo guidance. Keep topi
   - task-oriented procedures like testing, worktrees, remote development, and Nx task orchestration
 - `integrations/`
   - provider, MCP, and external service guidance
+  - [`task-graphs.md`](integrations/task-graphs.md) — project Graph view, issue dependency graphs,
+    and the auto scheduler that creates tasks for ready issues
   - [`integration-plugins.md`](integrations/integration-plugins.md) — integration auth and credential contracts, stable account identity, issue-, pull-request-, and repository-plugin contracts, remote-to-integration routing
 - `risky-areas/`
   - places where incorrect changes are expensive

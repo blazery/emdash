@@ -1,5 +1,11 @@
 import { getPillTabId, PillTabs, type PillTab } from '@emdash/ui/react/patterns';
-import { GitPullRequest, ListTodo, PanelsTopLeft, Settings as SettingsIcon } from 'lucide-react';
+import {
+  GitPullRequest,
+  ListTodo,
+  PanelsTopLeft,
+  Settings as SettingsIcon,
+  Workflow,
+} from 'lucide-react';
 import { observer } from 'mobx-react-lite';
 import {
   asAvailableProject,
@@ -13,12 +19,14 @@ import { ProjectWorkspacesView } from '@core/features/projects/browser/component
 import type { ProjectView } from '@core/features/projects/browser/stores/project-view';
 import { projectViewDef } from '@core/features/projects/contributions/views';
 import { getGitRepositoryStore } from '@core/features/source-control/api/browser/stores/source-control-selectors';
+import { TaskGraphPanel } from '@core/features/task-graphs/contributions/browser/task-graph-panel';
 import { useCurrentViewParams } from '@core/primitives/navigation/browser/navigation-hooks';
 import { cn } from '@core/primitives/styling/browser/cn';
 
 const PROJECT_SECTION_PANEL_ID = 'project-section-panel';
 
 const projectViewItems: readonly PillTab<ProjectView>[] = [
+  { value: 'graph', label: 'Graph', icon: <Workflow className="size-3.5" /> },
   { value: 'tasks', label: 'Tasks', icon: <ListTodo className="size-3.5" /> },
   {
     value: 'pull-request',
@@ -66,7 +74,7 @@ export const ActiveProject = observer(function ActiveProject() {
         className={cn(
           'flex w-full flex-col px-1',
           activeView === 'workspaces' && 'min-h-[calc(100vh-16rem)]',
-          (activeView === 'tasks' || activeView === 'pull-request') &&
+          (activeView === 'tasks' || activeView === 'pull-request' || activeView === 'graph') &&
             'h-[calc(100vh-16rem)] min-h-96',
           // Settings scrolls internally with a pinned footer, so its floor must
           // fit the smallest supported window (500px − 16rem chrome = 244px);
@@ -75,6 +83,7 @@ export const ActiveProject = observer(function ActiveProject() {
           activeView === 'settings' && 'h-[calc(100vh-16rem)] min-h-60'
         )}
       >
+        {activeView === 'graph' && <TaskGraphPanel projectId={projectId} />}
         {activeView === 'tasks' && <TaskList />}
         {activeView === 'pull-request' && <PullRequestView />}
         {activeView === 'workspaces' && <ProjectWorkspacesView projectId={projectId} />}

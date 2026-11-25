@@ -21,6 +21,10 @@ import {
 import { linkedIssue } from '@core/primitives/linked-issues/api';
 import { providerAccountMeta } from '@core/primitives/provider-accounts/api';
 import { sshConnectionMetadata } from '@core/primitives/ssh/api';
+import {
+  taskGraphDefinition,
+  taskGraphRunState,
+} from '@core/primitives/task-graphs/api/task-graph';
 import { workspaceConfig } from '@core/primitives/workspaces/api';
 import {
   workspaceCreateOutcome,
@@ -406,6 +410,31 @@ export const automationRuns = sqliteTable(
 );
 
 /**
+ * Task graphs: issue dependency graphs authored in a project's Graph view. The
+ * authored `definition` (nodes, edges, launch settings) and the scheduler-owned
+ * `run_state` (which nodes already have tasks) are separate columns so editor
+ * saves and scheduler writes never overwrite each other.
+ */
+export const taskGraphs = sqliteTable(
+  'task_graphs',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    definition: versionedJsonColumn(taskGraphDefinition)('definition').notNull(),
+    runState: versionedJsonColumn(taskGraphRunState)('run_state').notNull(),
+    schedulerEnabled: integer('scheduler_enabled').notNull().default(0),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => ({
+    projectIdIdx: index('idx_task_graphs_project_id').on(table.projectId),
+  })
+);
+
+/**
  * The conversation registry (spec §5): a per-host mirror of host conversation records plus
  * client-owned annotations, keyed by the emdash conversation id the host record carries.
  * All writes go through the ConversationRegistry sole-writer module.
@@ -546,6 +575,7 @@ export type SshConnectionInsert = typeof sshConnections.$inferInsert;
 export type ProjectRow = typeof projects.$inferSelect;
 export type AutomationRow = typeof automations.$inferSelect;
 export type AutomationRunRow = typeof automationRuns.$inferSelect;
+export type TaskGraphRow = typeof taskGraphs.$inferSelect;
 export type ProjectSettingsRow = typeof projectSettings.$inferSelect;
 export type ProjectSettingsInsert = typeof projectSettings.$inferInsert;
 export type TaskRow = typeof tasks.$inferSelect;
