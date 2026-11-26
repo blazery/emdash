@@ -91,6 +91,15 @@ export function useTaskGraphMutations(projectId: string) {
     },
   });
 
+  const refreshStatus = useMutation({
+    mutationFn: async (graphId: string) =>
+      (await getTaskGraphsClient()).getGraphStatus({ graphId, refresh: true }),
+    onSuccess: (status) => {
+      queryClient.setQueryData(statusKey(status.graphId), status);
+      void queryClient.invalidateQueries({ queryKey: graphKey(status.graphId) });
+    },
+  });
+
   const runNow = useMutation({
     mutationFn: async (graphId: string) =>
       (await getTaskGraphsClient()).runSchedulerNow({ graphId }),
@@ -100,5 +109,5 @@ export function useTaskGraphMutations(projectId: string) {
     },
   });
 
-  return { create, save, remove, setSchedulerEnabled, resetNodeRun, runNow };
+  return { create, save, remove, setSchedulerEnabled, resetNodeRun, refreshStatus, runNow };
 }

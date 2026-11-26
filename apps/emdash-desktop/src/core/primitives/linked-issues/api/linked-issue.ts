@@ -32,6 +32,8 @@ const v0Schema = z.object({
   context: z.string().optional(),
   branchName: z.string().optional(),
   status: z.string().optional(),
+  /** Provider-reported "finished" flag (GitHub closed, Jira done category). */
+  closed: z.boolean().optional(),
   assignees: z.array(z.string()).optional(),
   project: z.string().optional(),
   updatedAt: z.string().optional(),

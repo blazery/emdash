@@ -157,17 +157,60 @@ describe('deriveNodeStatuses', () => {
     expect(statuses.find((s) => s.nodeId === 'c')?.state).toBe('blocked');
   });
 
-  it('surfaces run errors and deleted tasks as failures', () => {
+  it('fails nodes whose task never got created or was deleted', () => {
     const statuses = deriveNodeStatuses({
       nodes: [node('a'), node('b')],
       edges: [],
       runState: withRuns({ a: { error: 'branch exists' }, b: {} }),
-      facts: facts({ b: { taskExists: false } }),
+      facts: facts({ a: { taskExists: false }, b: { taskExists: false } }),
     });
     expect(statuses.map((s) => [s.state, s.reason])).toEqual([
       ['failed', 'branch exists'],
       ['failed', 'The task for this issue was deleted'],
     ]);
+  });
+
+  it('keeps a task running with a warning when only setup failed', () => {
+    const [status] = deriveNodeStatuses({
+      nodes: [node('a')],
+      edges: [],
+      runState: withRuns({ a: { error: 'Prepare script timed out' } }),
+      facts: facts({ a: { taskExists: true } }),
+    });
+    expect(status).toMatchObject({ state: 'running', warning: 'Prepare script timed out' });
+  });
+
+  it('still reports done when setup failed but the work landed', () => {
+    const [status] = deriveNodeStatuses({
+      nodes: [node('a')],
+      edges: [],
+      runState: withRuns({ a: { error: 'Prepare script timed out' } }),
+      facts: facts({ a: { issueStatus: 'closed', prMerged: true } }),
+    });
+    expect(status.state).toBe('done');
+  });
+
+  it('prefers the provider closed flag over the status name', () => {
+    const statuses = deriveNodeStatuses({
+      nodes: [node('a'), node('b')],
+      edges: [],
+      runState: EMPTY_TASK_GRAPH_RUN_STATE,
+      facts: facts({
+        a: { issueStatus: 'Released to prod', issueClosed: true },
+        b: { issueStatus: 'Done', issueClosed: false },
+      }),
+    });
+    expect(statuses.map((s) => s.state)).toEqual(['done', 'ready']);
+  });
+
+  it('marks a standalone issue closed outside emdash as done', () => {
+    const [status] = deriveNodeStatuses({
+      nodes: [node('a', 'open')],
+      edges: [],
+      runState: EMPTY_TASK_GRAPH_RUN_STATE,
+      facts: facts({ a: { issueStatus: 'closed', issueClosed: true } }),
+    });
+    expect(status.state).toBe('done');
   });
 });
 
@@ -179,7 +222,7 @@ describe('selectNodesToStart', () => {
       nodes,
       edges,
       runState: withRuns({ a: {} }),
-      facts: facts({ a: { issueStatus: 'Done', prMerged: true } }),
+      facts: facts({ a: { issueStatus: 'Done', prMerged: true }, b: {}, c: {}, d: {} }),
     });
     const layers = computeLayers(nodes, edges);
     // a is done; b, c (layer 0) and d (layer 1) are ready.
@@ -195,5 +238,17 @@ describe('selectNodesToStart', () => {
       facts: facts({ a: { issueStatus: 'To Do' } }),
     });
     expect(selectNodesToStart(statuses, computeLayers(nodes, []), 1)).toEqual([]);
+  });
+
+  it('never starts a node whose issue status could not be refreshed', () => {
+    const nodes = [node('a'), node('b')];
+    const statuses = deriveNodeStatuses({
+      nodes,
+      edges: [],
+      runState: EMPTY_TASK_GRAPH_RUN_STATE,
+      facts: facts({ a: { issueStatusKnown: false }, b: {} }),
+    });
+    expect(statuses[0].state).toBe('ready');
+    expect(selectNodesToStart(statuses, computeLayers(nodes, []), 5)).toEqual(['b']);
   });
 });

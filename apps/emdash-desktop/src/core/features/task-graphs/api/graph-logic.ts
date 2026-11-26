@@ -124,6 +124,8 @@ export function autoLayout(
 /** Observed external facts about one node, gathered by the scheduler. */
 export type TaskGraphNodeFacts = {
   issueStatus?: string;
+  /** Provider-reported closed flag; preferred over matching status names when present. */
+  issueClosed?: boolean;
   /** False when the issue provider could not be reached for a fresh status. */
   issueStatusKnown: boolean;
   prMerged: boolean;
@@ -152,8 +154,7 @@ export function deriveNodeStatuses(input: {
   for (const node of nodes) {
     const fact = facts.get(node.id);
     const run = runState.nodes[node.id];
-    const status = fact?.issueStatus ?? node.issue.status;
-    const issueClosed = isClosedIssueStatus(status);
+    const issueClosed = resolveIssueClosed(node, fact);
     const prMerged = fact?.prMerged ?? false;
     developed.set(node.id, issueClosed && (run === undefined || prMerged));
   }
@@ -162,12 +163,13 @@ export function deriveNodeStatuses(input: {
     const fact = facts.get(node.id);
     const run = runState.nodes[node.id];
     const issueStatus = fact?.issueStatus ?? node.issue.status;
-    const issueClosed = isClosedIssueStatus(issueStatus);
+    const issueClosed = resolveIssueClosed(node, fact);
     const prMerged = fact?.prMerged ?? false;
     const base = {
       nodeId: node.id,
       issueStatus,
       issueClosed,
+      issueStatusKnown: fact?.issueStatusKnown ?? false,
       prMerged,
       ...(run && { taskId: run.taskId }),
       ...(fact?.prUrl && { prUrl: fact.prUrl }),
@@ -182,15 +184,26 @@ export function deriveNodeStatuses(input: {
     }
 
     if (run) {
-      if (run.error) return { ...base, state: 'failed', reason: run.error };
-      if (fact && !fact.taskExists) {
-        return { ...base, state: 'failed', reason: 'The task for this issue was deleted' };
+      const taskExists = fact?.taskExists ?? true;
+      if (!taskExists) {
+        return {
+          ...base,
+          state: 'failed',
+          reason: run.error ?? 'The task for this issue was deleted',
+        };
       }
       const waiting = [
         ...(prMerged ? [] : ['PR merge']),
         ...(issueClosed ? [] : ['issue close']),
       ].join(' and ');
-      return { ...base, state: 'running', reason: `Task running — waiting for ${waiting}` };
+      // Setup steps (e.g. a prepare script timing out) can fail while the task and its
+      // agent keep working, so an error on an existing task is a warning, not a failure.
+      return {
+        ...base,
+        state: 'running',
+        reason: `Task running — waiting for ${waiting}`,
+        ...(run.error && { warning: run.error }),
+      };
     }
 
     const pending = dependenciesOf(edges, node.id).filter((id) => !developed.get(id));
@@ -206,8 +219,21 @@ export function deriveNodeStatuses(input: {
       };
     }
 
+    if (!base.issueStatusKnown) {
+      return {
+        ...base,
+        state: 'ready',
+        reason: 'Dependencies done — waiting for a fresh issue status before starting',
+      };
+    }
     return { ...base, state: 'ready', reason: 'Ready to be picked up' };
   });
+}
+
+function resolveIssueClosed(node: TaskGraphNode, fact: TaskGraphNodeFacts | undefined): boolean {
+  if (fact?.issueStatusKnown && fact.issueClosed !== undefined) return fact.issueClosed;
+  if (fact?.issueStatus !== undefined) return isClosedIssueStatus(fact.issueStatus);
+  return node.issue.closed ?? isClosedIssueStatus(node.issue.status);
 }
 
 /**
@@ -221,9 +247,12 @@ export function selectNodesToStart(
 ): string[] {
   const running = statuses.filter((status) => status.state === 'running').length;
   const capacity = Math.max(0, maxConcurrent - running);
-  return statuses
-    .filter((status) => status.state === 'ready')
-    .sort((a, b) => (layers.get(a.nodeId) ?? 0) - (layers.get(b.nodeId) ?? 0))
-    .slice(0, capacity)
-    .map((status) => status.nodeId);
+  return (
+    statuses
+      // Never start from a stale snapshot: the issue may have been closed meanwhile.
+      .filter((status) => status.state === 'ready' && status.issueStatusKnown)
+      .sort((a, b) => (layers.get(a.nodeId) ?? 0) - (layers.get(b.nodeId) ?? 0))
+      .slice(0, capacity)
+      .map((status) => status.nodeId)
+  );
 }

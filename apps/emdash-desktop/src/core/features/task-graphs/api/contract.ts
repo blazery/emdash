@@ -54,9 +54,12 @@ export const taskGraphsContract = defineContract({
     input: z.object({ graphId: z.string().min(1), nodeId: z.string().min(1) }),
     output: z.custom<TaskGraph>(),
   }),
-  /** Evaluates readiness from fresh issue/PR facts without starting any tasks. */
+  /**
+   * Evaluates readiness without starting any tasks. Issue snapshots are reused for a short
+   * window; `refresh` bypasses that and forces a PR sync.
+   */
   getGraphStatus: procedure({
-    input: graphIdInput,
+    input: z.object({ graphId: z.string().min(1), refresh: z.boolean().optional() }),
     output: z.custom<TaskGraphStatus>(),
   }),
   /** Evaluates the graph and starts tasks for ready nodes immediately. */

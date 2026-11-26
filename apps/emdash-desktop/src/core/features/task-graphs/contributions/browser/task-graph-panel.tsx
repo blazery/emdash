@@ -1,6 +1,6 @@
 import { hostRef, LOCAL_HOST_REF, type HostRef } from '@emdash/core/primitives/host/api';
 import { Button, Input, Select, Spinner, Switch, toast } from '@emdash/ui/react/primitives';
-import { LayoutGrid, Play, Plus, Trash2, Workflow } from 'lucide-react';
+import { LayoutGrid, Play, Plus, RefreshCw, Trash2, Workflow } from 'lucide-react';
 import { observer } from 'mobx-react-lite';
 import { useCallback, useMemo, useState } from 'react';
 import {
@@ -281,6 +281,11 @@ function GraphEditorPane({
     });
   };
 
+  const refresh = () =>
+    mutations.refreshStatus.mutate(graph.id, {
+      onError: (error) => toast.error(`Refresh failed: ${String(error)}`),
+    });
+
   const counts = useMemo(() => {
     const result = { done: 0, running: 0, ready: 0, blocked: 0, failed: 0 };
     for (const status of statuses.values()) result[status.state] += 1;
@@ -334,6 +339,16 @@ function GraphEditorPane({
               <LayoutGrid className="size-3.5" />
               Auto-layout
             </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={refresh}
+              disabled={draft.nodes.length === 0 || mutations.refreshStatus.isPending}
+              title="Re-read issue and pull request status now"
+            >
+              {mutations.refreshStatus.isPending ? <Spinner /> : <RefreshCw className="size-3.5" />}
+              Refresh
+            </Button>
             <GraphSettingsPopover
               settings={draft.settings}
               host={info.host}
@@ -384,11 +399,18 @@ function GraphEditorPane({
             </span>
           )}
           {lastError && <span className="text-foreground-error">{lastError}</span>}
-          {graph.runState.lastEvaluatedAt && (
-            <span className="ml-auto text-foreground-passive">
-              Last scheduler run {new Date(graph.runState.lastEvaluatedAt).toLocaleTimeString()}
-            </span>
-          )}
+          <span className="ml-auto flex gap-3 text-foreground-passive">
+            {statusQuery.data && (
+              <span>
+                Status checked {new Date(statusQuery.data.evaluatedAt).toLocaleTimeString()}
+              </span>
+            )}
+            {graph.runState.lastEvaluatedAt && (
+              <span>
+                Last scheduler run {new Date(graph.runState.lastEvaluatedAt).toLocaleTimeString()}
+              </span>
+            )}
+          </span>
         </div>
         <GraphCanvas
           nodes={draft.nodes}

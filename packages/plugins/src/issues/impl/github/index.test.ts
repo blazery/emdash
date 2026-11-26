@@ -1,6 +1,6 @@
 import { noopLogger } from '@emdash/shared/logger';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { provider } from './index';
+import { parseGitHubIssueNumber, provider } from './index';
 
 const issues = provider.behavior.issues;
 if (!issues) throw new Error('GitHub issues plugin has no issues behavior');
@@ -71,6 +71,7 @@ describe('github issues plugin', () => {
           url: 'https://github.com/acme/widgets/issues/12',
           description: 'Users cannot log in.',
           status: 'open',
+          closed: false,
           assignees: ['octocat'],
           updatedAt: '2026-05-01T10:00:00Z',
         },
@@ -309,5 +310,49 @@ describe('github issues plugin', () => {
         },
       });
     });
+  });
+});
+
+describe('github getIssue', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('parses issue numbers from identifiers and URLs', () => {
+    expect(parseGitHubIssueNumber('#12')).toBe(12);
+    expect(parseGitHubIssueNumber('12')).toBe(12);
+    expect(parseGitHubIssueNumber('https://github.com/acme/widgets/issues/12')).toBe(12);
+    expect(parseGitHubIssueNumber('PROJ-12')).toBeNull();
+    expect(parseGitHubIssueNumber('#0')).toBeNull();
+  });
+
+  it('fetches a single issue, including closed ones', async () => {
+    const fetchMock = stubFetch(
+      jsonResponse(200, {
+        number: 12,
+        title: 'Fix login',
+        html_url: 'https://github.com/acme/widgets/issues/12',
+        state: 'closed',
+        state_reason: 'completed',
+        assignees: [],
+      })
+    );
+
+    const result = await issues.getIssue?.(host, { identifier: '#12', repositoryUrl });
+
+    const requestUrl = new URL(fetchMock.mock.calls[0]?.[0] as string);
+    expect(requestUrl.pathname).toBe('/repos/acme/widgets/issues/12');
+    expect(result).toMatchObject({
+      success: true,
+      data: { identifier: '#12', status: 'closed', closed: true },
+    });
+  });
+
+  it('rejects identifiers without an issue number', async () => {
+    const fetchMock = stubFetch(jsonResponse(200, {}));
+    const result = await issues.getIssue?.(host, { identifier: 'abc', repositoryUrl });
+    expect(result).toMatchObject({ success: false, error: { type: 'invalid_input' } });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

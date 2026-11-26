@@ -8,6 +8,7 @@ export function toIssueData(issue: GitHubIssue): IssueData {
     url: issue.html_url,
     description: issue.body ?? undefined,
     status: issue.state,
+    closed: issue.state === 'closed',
     assignees: (issue.assignees ?? []).map((assignee) => assignee?.login ?? '').filter(Boolean),
     updatedAt: issue.updated_at ?? undefined,
   };

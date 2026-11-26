@@ -91,6 +91,7 @@ export function toLinkedIssue(
     context: issue.context,
     branchName: issue.branchName,
     status: issue.status,
+    ...(issue.closed !== undefined && { closed: issue.closed }),
     assignees: issue.assignees,
     project: issue.project,
     updatedAt: issue.updatedAt,

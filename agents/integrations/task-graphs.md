@@ -28,16 +28,26 @@ saves can never overwrite what the scheduler recorded. The scheduler records a r
 
 ## Readiness rules
 
-- A node is **done** when its issue status is closed (`isClosedIssueStatus`) and, if emdash
-  created a task for it, a PR for that task's branch is merged. Issues closed outside emdash count
-  as done.
-- A node is **ready** when it has no run and every dependency is done.
+- Every evaluation re-reads each node's issue through the provider's `getIssue`. A provider's
+  `closed` flag (GitHub `state`, Jira's `done` status category) wins over matching status names
+  with `isClosedIssueStatus`. Providers without `getIssue` keep the snapshot taken when the issue
+  was added to the graph.
+- A node is **done** when its issue is closed and, if emdash created a task for it, a PR for that
+  task's branch is merged. Issues closed outside emdash count as done, including nodes that
+  nothing depends on.
+- A node is **ready** when it has no run and every dependency is done. The scheduler only starts
+  ready nodes whose issue status was read fresh in this evaluation, never from a stale snapshot.
 - The scheduler starts ready nodes in layer order, never exceeding the graph's `maxConcurrent`.
-- Failed creations/provisions and deleted tasks surface as **failed**; `resetNodeRun` clears the
-  run so the node is retried.
+- If task creation failed, or the task was deleted, the node is **failed**. A provisioning error on
+  a task that still exists (for example a prepare script timing out) keeps the node **running** with
+  a `warning`, because the agent usually keeps working. `resetNodeRun` clears a run so the node is
+  retried.
 
 ## Rate limits
 
-Each sweep (every 2 minutes, only for graphs with Auto-run enabled) re-fetches issue status only
-for nodes that matter (nodes with runs, and nodes that others depend on). The renderer status poll
-runs every 60 seconds while the Graph view is open. Keep these cadences conservative.
+Issue snapshots are cached for `ISSUE_CACHE_TTL_MS` (45s) and shared by status polls and sweeps,
+so a graph costs about one provider request per node per window. Sweeps run every 2 minutes for
+graphs with Auto-run on. The renderer polls status every 60 seconds while the Graph view is open.
+Each evaluation that has running tasks asks the PR cache to sync the repository `if-stale`.
+The toolbar's **Refresh** (`getGraphStatus({ refresh: true })`) bypasses the issue cache and
+forces a PR sync. Keep these cadences conservative.

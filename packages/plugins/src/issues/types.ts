@@ -12,6 +12,9 @@ export type IssueData = {
   description?: string;
   branchName?: string;
   status?: string;
+  /** Whether the provider considers the issue finished (e.g. GitHub `closed`, Jira's done
+   *  status category). Undefined when the provider has no such notion. */
+  closed?: boolean;
   assignees?: string[];
   project?: string;
   updatedAt?: string;

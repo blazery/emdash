@@ -497,6 +497,9 @@ export const desktopNodeControllers = {
               };
         },
         fetchIssue: async (projectId, issue) => {
+          // Providers that cannot look up a single issue keep their linked snapshot; the
+          // graph then relies on the status captured when the issue was added.
+          if (!issueProviders.get(issue.provider)?.getIssueContext) return issue;
           const result = await getIssueContext(
             { projects, providers: issueProviders },
             issue.provider,
@@ -517,6 +520,13 @@ export const desktopNodeControllers = {
             branch,
           });
           return result.success ? result.data.prs : [];
+        },
+        refreshPullRequests: async (repositoryUrl, force) => {
+          const client = await runtimeClients.getPullRequestsRuntimeClient();
+          await client.refreshRepository({
+            repositoryUrl: normalizeRepositoryUrl(repositoryUrl) ?? repositoryUrl,
+            policy: force ? 'force' : 'if-stale',
+          });
         },
         getBranchPrefix: async () => {
           const project = await appSettings.get('project');

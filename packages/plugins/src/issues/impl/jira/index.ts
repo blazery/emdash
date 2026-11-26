@@ -5,7 +5,13 @@ import { createJiraClient, readJiraCredentials } from '../../../integrations/imp
 import type { JiraClient, JiraIssue } from '../../../integrations/impl/jira/types';
 import { clampIssueLimit, normalizeSearchTerm } from '../../helpers/provider-inputs';
 import { defineIssuesPlugin, registerIssuesPluginBehavior } from '../../plugin';
-import type { IssueListResult, IssueQueryOpts, IssueSearchOpts } from '../../types';
+import type {
+  IssueGetOpts,
+  IssueGetResult,
+  IssueListResult,
+  IssueQueryOpts,
+  IssueSearchOpts,
+} from '../../types';
 import { toIssueData } from './mapper';
 
 const SEARCH_FIELDS = ['summary', 'description', 'updated', 'project', 'status', 'assignee'];
@@ -66,8 +72,31 @@ async function searchJql(client: JiraClient, jql: string, limit: number): Promis
   return response.issues ?? [];
 }
 
+export async function getIssue(
+  host: ConnectedIntegrationHostContext,
+  opts: IssueGetOpts
+): Promise<IssueGetResult> {
+  const key = normalizeSearchTerm(opts.identifier);
+  if (!key || !JIRA_KEY_PATTERN.test(key)) {
+    return err({ type: 'invalid_input', message: `Invalid Jira issue key: ${opts.identifier}` });
+  }
+
+  const parsedCredentials = readJiraCredentials(host.credentials);
+  if (!parsedCredentials.success) return err(parsedCredentials.error);
+
+  const client = createJiraClient(parsedCredentials.data);
+
+  try {
+    const issue = await client.issues.getIssue({ issueIdOrKey: key, fields: SEARCH_FIELDS });
+    return ok(toIssueData(issue, parsedCredentials.data.siteUrl));
+  } catch (error) {
+    host.log.warn('Jira getIssue failed', { error });
+    return err(toIntegrationError(error, 'Jira', 'Unable to fetch Jira issue.'));
+  }
+}
+
 const plugin = defineIssuesPlugin({ integrationId: 'jira' }, { issues: {} }, {});
 
 export const provider = registerIssuesPluginBehavior(plugin, {
-  issues: { listIssues, searchIssues },
+  issues: { listIssues, searchIssues, getIssue },
 });

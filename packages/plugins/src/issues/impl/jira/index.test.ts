@@ -15,6 +15,7 @@ vi.mock('../../../integrations/impl/jira/client', async (importOriginal) => {
 
 const mockCreateJiraClient = vi.mocked(jiraClient.createJiraClient);
 const mockSearchForIssues = vi.fn();
+const mockGetIssue = vi.fn();
 
 const issues = provider.behavior.issues;
 if (!issues) {
@@ -45,6 +46,7 @@ function makeClient(): JiraClient {
     issueSearch: {
       searchForIssuesUsingJqlEnhancedSearchPost: mockSearchForIssues,
     },
+    issues: { getIssue: mockGetIssue },
   } as unknown as JiraClient;
 }
 
@@ -188,5 +190,52 @@ describe('jira issues plugin', () => {
       error: { type: 'invalid_input' },
     });
     expect(mockCreateJiraClient).not.toHaveBeenCalled();
+  });
+});
+
+describe('jira getIssue', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockCreateJiraClient.mockReturnValue(makeClient());
+  });
+
+  it('fetches one issue by key and derives closed from the status category', async () => {
+    const issue = jiraIssue('PROJ-7');
+    mockGetIssue.mockResolvedValue({
+      ...issue,
+      fields: { ...issue.fields, status: { name: 'Released', statusCategory: { key: 'done' } } },
+    });
+
+    const result = await issues.getIssue?.(makeHost(), { identifier: 'PROJ-7' });
+
+    expect(mockGetIssue).toHaveBeenCalledWith(expect.objectContaining({ issueIdOrKey: 'PROJ-7' }));
+    expect(result).toMatchObject({
+      success: true,
+      data: {
+        identifier: 'PROJ-7',
+        status: 'Released',
+        closed: true,
+        url: 'https://example.atlassian.net/browse/PROJ-7',
+      },
+    });
+  });
+
+  it('reports open issues as not closed', async () => {
+    const issue = jiraIssue('PROJ-8');
+    mockGetIssue.mockResolvedValue({
+      ...issue,
+      fields: {
+        ...issue.fields,
+        status: { name: 'In Review', statusCategory: { key: 'indeterminate' } },
+      },
+    });
+    const result = await issues.getIssue?.(makeHost(), { identifier: 'PROJ-8' });
+    expect(result).toMatchObject({ success: true, data: { closed: false } });
+  });
+
+  it('rejects identifiers that are not issue keys without calling Jira', async () => {
+    const result = await issues.getIssue?.(makeHost(), { identifier: 'not a key' });
+    expect(result).toMatchObject({ success: false, error: { type: 'invalid_input' } });
+    expect(mockGetIssue).not.toHaveBeenCalled();
   });
 });

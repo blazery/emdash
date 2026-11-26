@@ -135,6 +135,20 @@ export function GraphCanvas({
     };
   }, [interaction, onConnect, onMoveNode, toWorld]);
 
+  // Pointer drags that leave the canvas would otherwise select text across the page
+  // (palette, toolbar). Disable selection document-wide for the duration of a drag.
+  const dragging = interaction.kind !== 'idle';
+  useEffect(() => {
+    if (!dragging) return;
+    const { style } = document.body;
+    const previous = style.userSelect;
+    style.userSelect = 'none';
+    window.getSelection()?.removeAllRanges();
+    return () => {
+      style.userSelect = previous;
+    };
+  }, [dragging]);
+
   const positionOf = (node: TaskGraphNode): Point =>
     interaction.kind === 'move' && interaction.nodeId === node.id
       ? interaction.position
@@ -142,6 +156,8 @@ export function GraphCanvas({
 
   const handleBackgroundPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
+    // Prevent the browser from starting a text selection; focus manually instead.
+    event.preventDefault();
     containerRef.current?.focus();
     setSelection(null);
     setInteraction({
@@ -213,7 +229,7 @@ export function GraphCanvas({
       tabIndex={0}
       aria-label="Task graph canvas"
       className={cn(
-        'relative min-h-0 flex-1 overflow-hidden rounded-lg border bg-background outline-none',
+        'relative min-h-0 flex-1 overflow-hidden rounded-lg border bg-background outline-none select-none',
         dropActive ? 'border-border-info' : 'border-border',
         interaction.kind === 'pan' && 'cursor-grabbing'
       )}
@@ -330,6 +346,7 @@ export function GraphCanvas({
             onPointerDown={(event) => {
               if (event.button !== 0) return;
               event.stopPropagation();
+              event.preventDefault();
               containerRef.current?.focus();
               setSelection({ kind: 'node', id: node.id });
               const world = toWorld(event.clientX, event.clientY);
@@ -344,6 +361,7 @@ export function GraphCanvas({
             onPortPointerDown={(event) => {
               if (event.button !== 0) return;
               event.stopPropagation();
+              event.preventDefault();
               setInteraction({
                 kind: 'connect',
                 fromId: node.id,

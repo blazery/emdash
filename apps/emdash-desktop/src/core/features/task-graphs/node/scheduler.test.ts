@@ -9,6 +9,7 @@ import {
 import type { CreateTaskParams } from '@core/primitives/tasks/api';
 import {
   branchSlugForIssue,
+  ISSUE_CACHE_TTL_MS,
   TaskGraphScheduler,
   taskNameForIssue,
   type TaskGraphSchedulerDependencies,
@@ -53,6 +54,7 @@ function makeGraph(overrides: Partial<TaskGraph> = {}): TaskGraph {
 
 function setup(graph: TaskGraph, overrides: Partial<TaskGraphSchedulerDependencies> = {}) {
   let current = graph;
+  let clock = 1_000_000;
   const created: CreateTaskParams[] = [];
   const deps: TaskGraphSchedulerDependencies = {
     repo: {
@@ -63,7 +65,7 @@ function setup(graph: TaskGraph, overrides: Partial<TaskGraphSchedulerDependenci
         return current;
       },
     },
-    existingTaskIds: (ids) => new Set(ids),
+    existingTaskIds: (ids) => new Set(ids.filter((id) => created.some((p) => p.id === id))),
     logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } as never,
     createTask: vi.fn(async (params: CreateTaskParams) => {
       created.push(params);
@@ -74,9 +76,18 @@ function setup(graph: TaskGraph, overrides: Partial<TaskGraphSchedulerDependenci
     resolveRepositoryUrl: vi.fn(async () => 'https://github.com/acme/app'),
     getPullRequestsForBranch: vi.fn(async () => []),
     getBranchPrefix: vi.fn(async () => ({ branchPrefix: 'emdash', appendRandomSuffix: false })),
+    now: () => clock,
     ...overrides,
   };
-  return { scheduler: new TaskGraphScheduler(deps), deps, created, graph: () => current };
+  return {
+    scheduler: new TaskGraphScheduler(deps),
+    deps,
+    created,
+    graph: () => current,
+    advance: (ms: number) => {
+      clock += ms;
+    },
+  };
 }
 
 describe('TaskGraphScheduler', () => {
@@ -120,7 +131,7 @@ describe('TaskGraphScheduler', () => {
 
   it('starts dependents once the PR is merged and the issue closed', async () => {
     const statuses: Record<string, string> = { 'PROJ-2': 'To Do' };
-    const { scheduler, created } = setup(makeGraph(), {
+    const { scheduler, created, advance } = setup(makeGraph(), {
       fetchIssue: vi.fn(async (_projectId: string, value: LinkedIssue) => ({
         ...value,
         status: statuses[value.identifier] ?? value.status,
@@ -136,11 +147,68 @@ describe('TaskGraphScheduler', () => {
     expect(created.map((p) => p.taskConfig.linkedIssue?.identifier)).toEqual(['PROJ-2']);
 
     statuses['PROJ-2'] = 'Done';
+    advance(ISSUE_CACHE_TTL_MS);
     const status = await scheduler.run('graph-1', { startTasks: true });
     expect(created.map((p) => p.taskConfig.linkedIssue?.identifier)).toEqual(['PROJ-2', 'PROJ-3']);
     expect(status.nodes.find((node) => node.nodeId === 'b')).toMatchObject({
       state: 'done',
       prUrl: 'https://github.com/acme/app/pull/7',
+    });
+  });
+
+  it('does not start an issue closed outside emdash, even without dependents', async () => {
+    const { scheduler, created } = setup(makeGraph({ edges: [] }), {
+      fetchIssue: vi.fn(async (_projectId: string, value: LinkedIssue) =>
+        value.identifier === 'PROJ-3' ? { ...value, status: 'closed', closed: true } : value
+      ),
+    });
+    const status = await scheduler.run('graph-1', { startTasks: true });
+    expect(created.map((p) => p.taskConfig.linkedIssue?.identifier)).toEqual(['PROJ-2']);
+    expect(status.nodes.find((node) => node.nodeId === 'c')?.state).toBe('done');
+  });
+
+  it('does not start nodes whose issue lookup fails', async () => {
+    const { scheduler, created } = setup(makeGraph(), {
+      fetchIssue: vi.fn(async () => null),
+    });
+    await scheduler.run('graph-1', { startTasks: true });
+    expect(created).toHaveLength(0);
+  });
+
+  it('reuses recent issue snapshots and bypasses them on refresh', async () => {
+    const fetchIssue = vi.fn(async (_projectId: string, value: LinkedIssue) => value);
+    const { scheduler, advance } = setup(makeGraph(), { fetchIssue });
+
+    await scheduler.run('graph-1', { startTasks: false });
+    await scheduler.run('graph-1', { startTasks: false });
+    expect(fetchIssue).toHaveBeenCalledTimes(3);
+
+    await scheduler.run('graph-1', { startTasks: false, refresh: true });
+    expect(fetchIssue).toHaveBeenCalledTimes(6);
+
+    advance(ISSUE_CACHE_TTL_MS);
+    await scheduler.run('graph-1', { startTasks: false });
+    expect(fetchIssue).toHaveBeenCalledTimes(9);
+  });
+
+  it('forces a PR sync on refresh when tasks are running', async () => {
+    const refreshPullRequests = vi.fn(async () => undefined);
+    const { scheduler } = setup(makeGraph(), { refreshPullRequests });
+    await scheduler.run('graph-1', { startTasks: true });
+    await scheduler.run('graph-1', { startTasks: false, refresh: true });
+    expect(refreshPullRequests).toHaveBeenCalledWith('https://github.com/acme/app', true);
+  });
+
+  it('keeps a node running when only provisioning failed', async () => {
+    const { scheduler, graph } = setup(makeGraph(), {
+      provisionTask: vi.fn(async () => ({ success: false, message: 'Prepare timed out' })),
+    });
+    await scheduler.run('graph-1', { startTasks: true });
+    await vi.waitFor(() => expect(graph().runState.nodes.b?.error).toBe('Prepare timed out'));
+    const status = await scheduler.run('graph-1', { startTasks: false });
+    expect(status.nodes.find((node) => node.nodeId === 'b')).toMatchObject({
+      state: 'running',
+      warning: 'Prepare timed out',
     });
   });
 

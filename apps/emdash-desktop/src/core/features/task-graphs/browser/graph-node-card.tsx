@@ -1,5 +1,12 @@
 import { Badge, type BadgeTone } from '@emdash/ui/react/primitives';
-import { ExternalLink, GitPullRequest, RotateCcw, SquareArrowOutUpRight, X } from 'lucide-react';
+import {
+  ExternalLink,
+  GitPullRequest,
+  RotateCcw,
+  SquareArrowOutUpRight,
+  TriangleAlert,
+  X,
+} from 'lucide-react';
 import type * as React from 'react';
 import { IntegrationIcon } from '@core/features/integrations/contributions/browser/integration-icon';
 import { linkedIssueDisplayIdentifier } from '@core/primitives/linked-issues/api';
@@ -142,6 +149,16 @@ export function GraphNodeCard({
           <Badge tone="neutral" variant="outline">
             {node.issue.status ?? 'Unknown'}
           </Badge>
+        )}
+        {status?.warning && (
+          <span
+            role="img"
+            aria-label={`Warning: ${status.warning}`}
+            title={`Setup reported a problem, but the task kept running: ${status.warning}`}
+            className="shrink-0 text-foreground-warning"
+          >
+            <TriangleAlert className="size-3.5" />
+          </span>
         )}
         {status && (
           <span className="truncate text-xs text-foreground-passive" title={status.reason}>

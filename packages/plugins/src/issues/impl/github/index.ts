@@ -8,7 +8,13 @@ import { toGitHubIntegrationError } from '../../../integrations/impl/github/erro
 import { resolveGitHubRepository } from '../../../integrations/impl/github/repo-resolver';
 import { clampIssueLimit, normalizeSearchTerm } from '../../helpers/provider-inputs';
 import { defineIssuesPlugin, registerIssuesPluginBehavior } from '../../plugin';
-import type { IssueListResult, IssueQueryOpts, IssueSearchOpts } from '../../types';
+import type {
+  IssueGetOpts,
+  IssueGetResult,
+  IssueListResult,
+  IssueQueryOpts,
+  IssueSearchOpts,
+} from '../../types';
 import { toIssueData } from './mapper';
 
 export async function listIssues(
@@ -70,6 +76,47 @@ export async function searchIssues(
   }
 }
 
+const ISSUE_NUMBER_PATTERN = /^#?(\d+)$/;
+
+/** Parses `#123`, `123`, or an issue URL ending in `/issues/123`. */
+export function parseGitHubIssueNumber(identifier: string): number | null {
+  const trimmed = identifier.trim();
+  const match = ISSUE_NUMBER_PATTERN.exec(trimmed) ?? /\/issues\/(\d+)(?:[/?#].*)?$/.exec(trimmed);
+  if (!match) return null;
+  const value = Number(match[1]);
+  return Number.isSafeInteger(value) && value > 0 ? value : null;
+}
+
+export async function getIssue(
+  host: ConnectedIntegrationHostContext,
+  opts: IssueGetOpts
+): Promise<IssueGetResult> {
+  const issueNumber = parseGitHubIssueNumber(opts.identifier);
+  if (issueNumber === null) {
+    return err({ type: 'invalid_input', message: `Invalid GitHub issue: ${opts.identifier}` });
+  }
+
+  const parsedCredentials = readGitHubCredentials(host.credentials);
+  if (!parsedCredentials.success) return err(parsedCredentials.error);
+
+  const repository = resolveGitHubRepository(parsedCredentials.data, opts.repositoryUrl);
+  if (!repository.success) return err(repository.error);
+
+  const octokit = createGitHubClient(parsedCredentials.data);
+
+  try {
+    const { data } = await octokit.rest.issues.get({
+      owner: repository.data.owner,
+      repo: repository.data.repo,
+      issue_number: issueNumber,
+    });
+    return ok(toIssueData(data));
+  } catch (error) {
+    host.log.warn('GitHub getIssue failed', { error });
+    return err(toGitHubIntegrationError(error, 'Unable to fetch GitHub issue.'));
+  }
+}
+
 const plugin = defineIssuesPlugin(
   { integrationId: 'github' },
   { issues: { requiredInputs: ['repositoryUrl'] } },
@@ -77,5 +124,5 @@ const plugin = defineIssuesPlugin(
 );
 
 export const provider = registerIssuesPluginBehavior(plugin, {
-  issues: { listIssues, searchIssues },
+  issues: { listIssues, searchIssues, getIssue },
 });

@@ -34,7 +34,26 @@ export type TaskGraphSchedulerDependencies = {
   /** The project's base remote URL, used to look up PRs by branch. */
   resolveRepositoryUrl(projectId: string): Promise<string | null>;
   getPullRequestsForBranch(repositoryUrl: string, branch: string): Promise<TaskGraphPullRequest[]>;
+  /**
+   * Asks the PR cache to sync the repository so merges are noticed. `force` bypasses the
+   * cache's freshness window. Optional; failures are ignored.
+   */
+  refreshPullRequests?(repositoryUrl: string, force: boolean): Promise<void>;
+  /** Clock override for tests. */
+  now?(): number;
   getBranchPrefix(): Promise<{ branchPrefix: string; appendRandomSuffix: boolean }>;
+};
+
+/**
+ * How long a fetched issue snapshot is reused. Status polls and sweeps both read issues, so
+ * this keeps provider traffic to roughly one request per node per window.
+ */
+export const ISSUE_CACHE_TTL_MS = 45_000;
+
+export type TaskGraphEvaluateOptions = {
+  startTasks: boolean;
+  /** Bypass cached issue snapshots and force a PR sync (manual refresh). */
+  refresh?: boolean;
 };
 
 const TASK_NAME_MAX = 80;
@@ -82,6 +101,11 @@ export function formatCreateTaskError(error: CreateTaskError): string {
 export class TaskGraphScheduler {
   /** Graphs currently being evaluated; prevents overlapping runs per graph. */
   private readonly inFlight = new Map<string, Promise<TaskGraphStatus>>();
+  /** Recent issue snapshots keyed by provider + identifier. */
+  private readonly issueCache = new Map<
+    string,
+    { fetchedAt: number; issue: Promise<LinkedIssue | null> }
+  >();
 
   constructor(private readonly deps: TaskGraphSchedulerDependencies) {}
 
@@ -100,10 +124,10 @@ export class TaskGraphScheduler {
    * Evaluates a graph. With `startTasks`, also creates tasks for ready nodes.
    * Concurrent calls for the same graph share one evaluation.
    */
-  run(graphId: string, options: { startTasks: boolean }): Promise<TaskGraphStatus> {
+  run(graphId: string, options: TaskGraphEvaluateOptions): Promise<TaskGraphStatus> {
     // Status-only reads never write run records, so only starting runs must be
-    // serialized against each other.
-    const key = `${graphId}:${options.startTasks ? 'start' : 'status'}`;
+    // serialized against each other. A forced refresh must not piggyback on a cached read.
+    const key = `${graphId}:${options.startTasks ? 'start' : options.refresh ? 'refresh' : 'status'}`;
     const existing = this.inFlight.get(key);
     if (existing) return existing;
     const promise = this.evaluate(graphId, options).finally(() => this.inFlight.delete(key));
@@ -113,10 +137,10 @@ export class TaskGraphScheduler {
 
   private async evaluate(
     graphId: string,
-    options: { startTasks: boolean }
+    options: TaskGraphEvaluateOptions
   ): Promise<TaskGraphStatus> {
     let graph = this.deps.repo.require(graphId);
-    const facts = await this.gatherFacts(graph);
+    const facts = await this.gatherFacts(graph, options.refresh ?? false);
     let statuses = deriveNodeStatuses({ ...graph, facts });
 
     if (options.startTasks) {
@@ -139,20 +163,44 @@ export class TaskGraphScheduler {
         lastError,
       }));
       if (toStart.length > 0) {
-        statuses = deriveNodeStatuses({ ...graph, facts: await this.gatherFacts(graph) });
+        statuses = deriveNodeStatuses({ ...graph, facts: await this.gatherFacts(graph, false) });
       }
     }
 
     return { graphId: graph.id, evaluatedAt: Date.now(), nodes: statuses };
   }
 
+  private now(): number {
+    return this.deps.now?.() ?? Date.now();
+  }
+
+  /** Fetches an issue, reusing a recent snapshot unless `refresh` is set. */
+  private fetchIssue(projectId: string, issue: LinkedIssue, refresh: boolean) {
+    const key = `${projectId}:${issue.provider}:${issue.accountId ?? ''}:${issue.identifier}`;
+    const cached = this.issueCache.get(key);
+    if (!refresh && cached && this.now() - cached.fetchedAt < ISSUE_CACHE_TTL_MS) {
+      return cached.issue;
+    }
+    const pending = this.deps.fetchIssue(projectId, issue).catch(() => null);
+    this.issueCache.set(key, { fetchedAt: this.now(), issue: pending });
+    // Failed lookups should be retried on the next evaluation, not cached.
+    void pending.then((result) => {
+      if (result === null && this.issueCache.get(key)?.issue === pending) {
+        this.issueCache.delete(key);
+      }
+    });
+    return pending;
+  }
+
   /**
-   * Collects fresh facts only for nodes whose state depends on them: nodes with
-   * a run (to detect completion) and nodes that other nodes depend on.
+   * Collects fresh facts for every node: its issue status (a node closed outside
+   * emdash is done and must never be started) and, for nodes with a run, its PR.
    */
-  private async gatherFacts(graph: TaskGraph): Promise<Map<string, TaskGraphNodeFacts>> {
+  private async gatherFacts(
+    graph: TaskGraph,
+    refresh: boolean
+  ): Promise<Map<string, TaskGraphNodeFacts>> {
     const facts = new Map<string, TaskGraphNodeFacts>();
-    const dependencyIds = new Set(graph.edges.map((edge) => edge.from));
     const runs = graph.runState.nodes;
     const runTaskIds = Object.values(runs).map((run: TaskGraphNodeRun) => run.taskId);
     const existingTaskIds =
@@ -161,21 +209,14 @@ export class TaskGraphScheduler {
     const repositoryUrl = needsRepositoryUrl
       ? await this.deps.resolveRepositoryUrl(graph.projectId).catch(() => null)
       : null;
+    if (repositoryUrl && this.deps.refreshPullRequests) {
+      await this.deps.refreshPullRequests(repositoryUrl, refresh).catch(() => undefined);
+    }
 
     await Promise.all(
       graph.nodes.map(async (node) => {
         const run = runs[node.id];
-        const relevant = run !== undefined || dependencyIds.has(node.id);
-        if (!relevant) {
-          facts.set(node.id, {
-            issueStatusKnown: false,
-            prMerged: false,
-            taskExists: false,
-          });
-          return;
-        }
-
-        const fresh = await this.deps.fetchIssue(graph.projectId, node.issue).catch(() => null);
+        const fresh = await this.fetchIssue(graph.projectId, node.issue, refresh);
         let prMerged = false;
         let prUrl: string | undefined;
         if (run && repositoryUrl) {
@@ -188,6 +229,7 @@ export class TaskGraphScheduler {
         }
         facts.set(node.id, {
           issueStatus: fresh?.status ?? node.issue.status,
+          ...(fresh?.closed !== undefined && { issueClosed: fresh.closed }),
           issueStatusKnown: fresh !== null,
           prMerged,
           ...(prUrl && { prUrl }),

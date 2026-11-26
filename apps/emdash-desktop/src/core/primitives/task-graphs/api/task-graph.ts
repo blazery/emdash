@@ -80,7 +80,8 @@ export const taskGraphNodeRunSchema = z.object({
   taskId: z.string(),
   branchName: z.string(),
   startedAt: z.number(),
-  /** Set when creating or provisioning the task failed. */
+  /** Set when creating or provisioning the task failed. Provisioning errors on a task that
+   *  still exists are surfaced as warnings, since the agent often keeps working. */
   error: z.string().optional(),
 });
 
@@ -142,7 +143,11 @@ export type TaskGraphNodeStatus = {
   reason: string;
   issueStatus?: string;
   issueClosed: boolean;
+  /** Whether `issueStatus` was freshly read from the provider in this evaluation. */
+  issueStatusKnown: boolean;
   prMerged: boolean;
+  /** A non-fatal problem on a running task, e.g. a setup step that timed out. */
+  warning?: string;
   taskId?: string;
   prUrl?: string;
 };

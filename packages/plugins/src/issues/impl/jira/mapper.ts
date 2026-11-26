@@ -16,6 +16,9 @@ export function toIssueData(issue: JiraIssue, siteUrl: string): IssueData {
     url: `${base}/browse/${issue.key}`,
     description: issue.fields.description ? flattenAdf(issue.fields.description) : undefined,
     status: issue.fields.status?.name ?? undefined,
+    ...(issue.fields.status?.statusCategory?.key && {
+      closed: issue.fields.status.statusCategory.key === 'done',
+    }),
     assignees:
       issue.fields.assignee?.displayName != null
         ? [issue.fields.assignee.displayName ?? issue.fields.assignee.name ?? ''].filter(Boolean)

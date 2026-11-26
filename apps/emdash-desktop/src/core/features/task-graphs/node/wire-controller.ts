@@ -67,7 +67,8 @@ export function createTaskGraphsWireController(
         const { [nodeId]: _removed, ...nodes } = current.nodes;
         return { ...current, nodes };
       }),
-    getGraphStatus: ({ graphId }) => scheduler.run(graphId, { startTasks: false }),
+    getGraphStatus: ({ graphId, refresh }) =>
+      scheduler.run(graphId, { startTasks: false, refresh: refresh ?? false }),
     runSchedulerNow: ({ graphId }) => scheduler.run(graphId, { startTasks: true }),
   });
 }
